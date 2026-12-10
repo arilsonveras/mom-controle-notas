@@ -117,7 +117,7 @@ export default function Home() {
       return setMessage("A prévia não contém escola, turma, alunos e disciplinas suficientes. Revise o PDF ou envie outro arquivo.");
     }
     setBusy(true); setMessage("");
-    const norm = (value: string) => value.trim().normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase().replace(/\\s+/g, " ");
+    const norm = (value: string) => value.trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ");
     let importId: string | null = null;
     try {
       const year = Number(extracted.school_year) || new Date().getFullYear();
