@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import DOMMatrix from "@thednp/dommatrix";
 import * as XLSX from "xlsx";
 
 export const runtime = "nodejs";
@@ -210,6 +210,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Envie um PDF válido de até 20 MB." }, { status: 400 });
     }
 
+    // pdfjs-dist expects the browser DOMMatrix global even when only extracting text.
+    (globalThis as any).DOMMatrix = DOMMatrix;
+    const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
     const bytes = new Uint8Array(await file.arrayBuffer());
     const loadingTask = getDocument({
       data: bytes,
