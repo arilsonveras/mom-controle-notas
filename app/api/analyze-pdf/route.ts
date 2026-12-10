@@ -5,6 +5,15 @@ export const maxDuration = 60;
 
 export async function POST(request: NextRequest) {
   try {
+    const authHeader = request.headers.get("authorization");
+    const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : "";
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    if (!token || !supabaseUrl || !supabaseKey) return NextResponse.json({ error: "Sessão inválida. Entre novamente no sistema." }, { status: 401 });
+    const supabase = createClient(supabaseUrl, supabaseKey);
+    const { data: authData, error: authError } = await supabase.auth.getUser(token);
+    if (authError || !authData.user) return NextResponse.json({ error: "Sessão expirada. Entre novamente." }, { status: 401 });
+
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) return NextResponse.json({ error: "A análise automática ainda não está configurada. Adicione GEMINI_API_KEY nas variáveis da Vercel." }, { status: 503 });
 
