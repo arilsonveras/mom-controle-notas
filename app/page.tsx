@@ -7,6 +7,10 @@ import { BookOpen, GraduationCap, Upload, Users, LogOut, FileText, Search, Loade
 type ClassRow = { id: string; name: string; grade_level: string | null; shift: string | null };
 type StudentRow = { id: string; full_name: string; class_id: string };
 type ImportRow = { id: string; file_name: string; import_status: string; imported_at: string };
+type TeacherRow = { id: string; full_name: string };
+type SubjectRow = { id: string; name: string };
+type AssignmentRow = { id: string; class_id: string; subject_id: string; teacher_id: string | null };
+type PeriodRow = { id: string; label: string; period_order: number };
 
 export default function Home() {
   const [session, setSession] = useState<any>(null);
@@ -21,6 +25,21 @@ export default function Home() {
   const [newGradeLevel, setNewGradeLevel] = useState("");
   const [newStudentName, setNewStudentName] = useState("");
   const [studentClassId, setStudentClassId] = useState("");
+  const [teachers, setTeachers] = useState<TeacherRow[]>([]);
+  const [subjects, setSubjects] = useState<SubjectRow[]>([]);
+  const [assignments, setAssignments] = useState<AssignmentRow[]>([]);
+  const [periods, setPeriods] = useState<PeriodRow[]>([]);
+  const [teacherName, setTeacherName] = useState("");
+  const [subjectName, setSubjectName] = useState("");
+  const [assignClassId, setAssignClassId] = useState("");
+  const [assignSubjectId, setAssignSubjectId] = useState("");
+  const [assignTeacherId, setAssignTeacherId] = useState("");
+  const [gradeAssignmentId, setGradeAssignmentId] = useState("");
+  const [gradeStudentId, setGradeStudentId] = useState("");
+  const [gradePeriodId, setGradePeriodId] = useState("");
+  const [gradeLabel, setGradeLabel] = useState("Avaliação 1");
+  const [originalGrade, setOriginalGrade] = useState("");
+  const [recoveryGrade, setRecoveryGrade] = useState("");
   const [selectedClass, setSelectedClass] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -34,13 +53,18 @@ export default function Home() {
   }, []);
 
   async function loadData() {
-    const [{ data: c }, { data: s }, { data: i }, { data: school }] = await Promise.all([
+    const [{ data: c }, { data: s }, { data: i }, { data: school }, { data: t }, { data: sub }, { data: a }, { data: p }] = await Promise.all([
       supabase.from("classes").select("id,name,grade_level,shift").order("name"),
       supabase.from("students").select("id,full_name,class_id").order("full_name"),
       supabase.from("grade_imports").select("id,file_name,import_status,imported_at").order("imported_at", { ascending: false }).limit(8),
-      supabase.from("schools").select("id,name").limit(1).maybeSingle()
+      supabase.from("schools").select("id,name").limit(1).maybeSingle(),
+      supabase.from("teachers").select("id,full_name").order("full_name"),
+      supabase.from("subjects").select("id,name").order("name"),
+      supabase.from("class_subjects").select("id,class_id,subject_id,teacher_id").order("school_year"),
+      supabase.from("assessment_periods").select("id,label,period_order").order("period_order")
     ]);
     setClasses(c || []); setStudents(s || []); setImports(i || []);
+    setTeachers(t || []); setSubjects(sub || []); setAssignments(a || []); setPeriods(p || []);
     if (school?.name) setSchoolName(school.name);
     if (school?.id) setSchoolId(school.id);
   }
@@ -111,6 +135,37 @@ export default function Home() {
     setBusy(false);
   }
 
+  async function createTeacher(e: React.FormEvent) {
+    e.preventDefault(); if (!teacherName.trim()) return;
+    setBusy(true); const { error } = await supabase.from("teachers").insert({ full_name: teacherName.trim() });
+    setMessage(error ? error.message : "Professor cadastrado."); if (!error) { setTeacherName(""); await loadData(); } setBusy(false);
+  }
+  async function createSubject(e: React.FormEvent) {
+    e.preventDefault(); if (!subjectName.trim()) return;
+    setBusy(true); const { error } = await supabase.from("subjects").insert({ name: subjectName.trim() });
+    setMessage(error ? error.message : "Disciplina cadastrada."); if (!error) { setSubjectName(""); await loadData(); } setBusy(false);
+  }
+  async function assignSubject(e: React.FormEvent) {
+    e.preventDefault(); if (!assignClassId || !assignSubjectId) return;
+    setBusy(true);
+    const { error } = await supabase.from("class_subjects").insert({ class_id: assignClassId, subject_id: assignSubjectId, teacher_id: assignTeacherId || null, school_year: 2026 });
+    setMessage(error ? error.message : "Disciplina vinculada à turma."); if (!error) await loadData(); setBusy(false);
+  }
+  async function saveGrade(e: React.FormEvent) {
+    e.preventDefault();
+    if (!gradeAssignmentId || !gradeStudentId || !gradePeriodId || !gradeLabel.trim()) return setMessage("Preencha todos os campos da avaliação.");
+    const n = originalGrade === "" ? null : Number(originalGrade);
+    const rec = recoveryGrade === "" ? null : Number(recoveryGrade);
+    if ((n !== null && (!Number.isFinite(n) || n < 0 || n > 10)) || (rec !== null && (!Number.isFinite(rec) || rec < 0 || rec > 10))) return setMessage("As notas devem estar entre 0 e 10.");
+    setBusy(true);
+    const { error } = await supabase.from("student_grades").upsert({
+      student_id: gradeStudentId, class_subject_id: gradeAssignmentId, period_id: gradePeriodId,
+      assessment_label: gradeLabel.trim(), original_grade: n, recovery_grade: rec
+    }, { onConflict: "student_id,class_subject_id,period_id,assessment_label" });
+    setMessage(error ? error.message : "Nota salva. A recuperação substitui a nota original no resultado efetivo.");
+    if (!error) { setOriginalGrade(""); setRecoveryGrade(""); }
+    setBusy(false);
+  }
   async function logout() { await supabase.auth.signOut(); setClasses([]); setStudents([]); setImports([]); }
 
   const visibleStudents = useMemo(() => students.filter(s => s.full_name.toLowerCase().includes(search.toLowerCase())), [students, search]);
@@ -135,6 +190,22 @@ export default function Home() {
       <section className="panel"><div className="panel-head"><div><h3>Cadastrar aluno</h3><p>O sistema verifica duplicidade dentro da turma.</p></div><Users/></div>
         {classes.length === 0 ? <p className="empty">Cadastre uma turma primeiro.</p> : <form className="stack" onSubmit={createStudent}><label>Turma<select value={studentClassId} onChange={e=>setStudentClassId(e.target.value)} required><option value="">Selecione a turma</option>{classes.map(cl=><option key={cl.id} value={cl.id}>{cl.name}</option>)}</select></label><label>Nome completo<input value={newStudentName} onChange={e=>setNewStudentName(e.target.value)} placeholder="Nome do aluno" required/></label><button disabled={busy}>Cadastrar aluno</button></form>}
       </section></div>
+      <div className="columns">
+      <section className="panel"><div className="panel-head"><div><h3>Professores</h3><p>Cadastre o corpo docente.</p></div><Users/></div><form className="stack" onSubmit={createTeacher}><label>Nome completo<input value={teacherName} onChange={e=>setTeacherName(e.target.value)} required/></label><button disabled={busy}>Cadastrar professor</button></form><small>{teachers.length} professor(es) cadastrado(s)</small></section>
+      <section className="panel"><div className="panel-head"><div><h3>Disciplinas</h3><p>Cadastre as matérias da escola.</p></div><BookOpen/></div><form className="stack" onSubmit={createSubject}><label>Nome da disciplina<input value={subjectName} onChange={e=>setSubjectName(e.target.value)} placeholder="Ex.: Matemática" required/></label><button disabled={busy}>Cadastrar disciplina</button></form><small>{subjects.length} disciplina(s) cadastrada(s)</small></section></div>
+      <section className="panel"><div className="panel-head"><div><h3>Vincular disciplina à turma</h3><p>Associe professor e disciplina para o ano letivo.</p></div><BookOpen/></div>
+        <form className="stack" onSubmit={assignSubject}><label>Turma<select value={assignClassId} onChange={e=>setAssignClassId(e.target.value)} required><option value="">Selecione</option>{classes.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label><label>Disciplina<select value={assignSubjectId} onChange={e=>setAssignSubjectId(e.target.value)} required><option value="">Selecione</option>{subjects.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label><label>Professor (opcional)<select value={assignTeacherId} onChange={e=>setAssignTeacherId(e.target.value)}><option value="">Não definido</option>{teachers.map(x=><option key={x.id} value={x.id}>{x.full_name}</option>)}</select></label><button disabled={busy || !classes.length || !subjects.length}>Vincular</button></form>
+        <div className="student-list">{assignments.map(a=><div key={a.id}><span>{classes.find(x=>x.id===a.class_id)?.name} · {subjects.find(x=>x.id===a.subject_id)?.name}</span><small>{teachers.find(x=>x.id===a.teacher_id)?.full_name || "Professor não definido"}</small></div>)}</div>
+      </section>
+      <section className="panel"><div className="panel-head"><div><h3>Lançar notas</h3><p>Notas de 0 a 10. A recuperação substitui a nota original da avaliação.</p></div><GraduationCap/></div>
+        {!periods.length ? <p className="hint">Os períodos letivos ainda não foram configurados. Eles serão criados na próxima configuração do ano letivo.</p> : <form className="stack" onSubmit={saveGrade}>
+        <label>Turma e disciplina<select value={gradeAssignmentId} onChange={e=>{setGradeAssignmentId(e.target.value);setGradeStudentId("");}} required><option value="">Selecione</option>{assignments.map(a=><option key={a.id} value={a.id}>{classes.find(x=>x.id===a.class_id)?.name} · {subjects.find(x=>x.id===a.subject_id)?.name}</option>)}</select></label>
+        <label>Aluno<select value={gradeStudentId} onChange={e=>setGradeStudentId(e.target.value)} required><option value="">Selecione</option>{students.filter(s=>s.class_id===assignments.find(a=>a.id===gradeAssignmentId)?.class_id).map(s=><option key={s.id} value={s.id}>{s.full_name}</option>)}</select></label>
+        <label>Período<select value={gradePeriodId} onChange={e=>setGradePeriodId(e.target.value)} required><option value="">Selecione</option>{periods.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</select></label>
+        <label>Identificação da avaliação<input value={gradeLabel} onChange={e=>setGradeLabel(e.target.value)} required placeholder="Ex.: Avaliação 1"/></label>
+        <div className="columns"><label>Nota original<input type="number" min="0" max="10" step="0.1" value={originalGrade} onChange={e=>setOriginalGrade(e.target.value)}/></label><label>Nota de recuperação<input type="number" min="0" max="10" step="0.1" value={recoveryGrade} onChange={e=>setRecoveryGrade(e.target.value)}/></label></div>
+        <button disabled={busy}>Salvar nota</button></form>}
+      </section>
       <div className="columns"><section className="panel"><div className="panel-head"><div><h3>Enviar boletim</h3><p>PDF de até 20 MB. O arquivo fica em armazenamento privado.</p></div><Upload/></div>
         {classes.length === 0 ? <p className="empty">Cadastre uma turma antes de enviar boletins.</p> : <form className="stack" onSubmit={uploadPdf}><label>Turma<select value={selectedClass} onChange={e=>setSelectedClass(e.target.value)} required><option value="">Selecione a turma</option>{classes.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label>Arquivo PDF<input type="file" accept="application/pdf,.pdf" onChange={e=>setFile(e.target.files?.[0] || null)} required/></label><button disabled={busy || !file}>{busy ? "Enviando..." : "Enviar boletim"}</button></form>}
       </section>
