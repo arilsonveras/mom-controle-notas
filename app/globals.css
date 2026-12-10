@@ -35,3 +35,5 @@
 .modal-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:20px}
 .preview-list{margin-top:15px}
 @media(max-width:560px){.report-student-head,.danger-zone{align-items:flex-start;flex-direction:column}.student-overview{flex-direction:column}.class-grid{grid-template-columns:1fr}}
+
+.download-sheet{display:inline-flex;align-items:center;justify-content:center;padding:11px 14px;border:1px solid #b8cde1;border-radius:9px;background:#eef5fc;color:#164c7a;font-size:13px;font-weight:700;text-decoration:none}.download-sheet:hover{background:#e2eef9}
