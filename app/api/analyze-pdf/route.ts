@@ -97,7 +97,7 @@ Regras:
   const models = ["gemini-3.8-flash", "gemini-3.5-flash"];
   let lastError = "";
   for (const model of models) {
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 1; attempt++) {
       try {
         const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
           method: "POST",
@@ -111,7 +111,7 @@ Regras:
             store: false,
             generation_config: { temperature: 0.1, max_output_tokens: 12000 }
           }),
-          signal: AbortSignal.timeout(45000)
+          signal: AbortSignal.timeout(25000)
         });
         const body = await response.json().catch(() => ({}));
         if (response.ok) return parseModelJson(body);
@@ -236,7 +236,7 @@ export async function POST(request: NextRequest) {
         results[index] = await analyzeChunk(apiKey, originalBytes, range.start, range.end);
       }
     };
-    await Promise.all(Array.from({ length: Math.min(4, ranges.length) }, () => worker()));
+    await Promise.all(Array.from({ length: Math.min(10, ranges.length) }, () => worker()));
 
     const extracted = mergeChunks(results);
     if (!extracted.students.length || !extracted.subjects.length) {
