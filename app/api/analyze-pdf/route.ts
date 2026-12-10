@@ -50,17 +50,30 @@ Regras:
 - Inclua todas as disciplinas e estudantes identificáveis sem duplicar linhas.
 `;
 
-    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(apiKey), {
+    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey
+      },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: "application/pdf", data: base64 } }] }],
-        generationConfig: { responseMimeType: "application/json", temperature: 0.1 }
+        model: "gemini-3.5-flash-lite",
+        input: [
+          { type: "text", text: prompt },
+          { type: "document", mime_type: "application/pdf", data: base64 }
+        ],
+        store: false,
+        generation_config: { temperature: 0.1, max_output_tokens: 12000 }
       })
     });
     const payload = await response.json();
-    if (!response.ok) return NextResponse.json({ error: payload?.error?.message || "Falha na análise do PDF pelo Gemini." }, { status: 502 });
-    const raw = payload?.candidates?.[0]?.content?.parts?.map((part: {text?: string}) => part.text || "").join("");
+    if (!response.ok) return NextResponse.json({ error: payload?.error?.message || payload?.message || "Falha na análise do PDF pelo Gemini." }, { status: 502 });
+    const raw = (payload?.steps || [])
+      .filter((step: {type?: string}) => step.type === "model_output")
+      .flatMap((step: {content?: Array<{type?: string;text?: string}>}) => step.content || [])
+      .filter((part: {type?: string}) => part.type === "text")
+      .map((part: {text?: string}) => part.text || "")
+      .join("");
     if (!raw) return NextResponse.json({ error: "A IA não retornou dados para análise." }, { status: 422 });
     let extracted;
     try { extracted = JSON.parse(raw); } catch { return NextResponse.json({ error: "A resposta da IA não veio em formato válido. Tente novamente com um PDF mais legível." }, { status: 422 }); }
