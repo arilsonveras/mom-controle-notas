@@ -11,6 +11,7 @@ type TeacherRow = { id: string; full_name: string };
 type SubjectRow = { id: string; name: string };
 type AssignmentRow = { id: string; class_id: string; subject_id: string; teacher_id: string | null };
 type PeriodRow = { id: string; label: string; period_order: number };
+type SummaryRow = { student_id: string; full_name: string; class_name: string; subject_name: string; teacher_name: string | null; periods_with_grades: number; average_grade: number | null; academic_status: string };
 
 export default function Home() {
   const [session, setSession] = useState<any>(null);
@@ -28,7 +29,7 @@ export default function Home() {
   const [teachers, setTeachers] = useState<TeacherRow[]>([]);
   const [subjects, setSubjects] = useState<SubjectRow[]>([]);
   const [assignments, setAssignments] = useState<AssignmentRow[]>([]);
-  const [periods, setPeriods] = useState<PeriodRow[]>([]);
+  const [periods, setPeriods] = useState<PeriodRow[]>([]);\n  const [summaries, setSummaries] = useState<SummaryRow[]>([]);
   const [teacherName, setTeacherName] = useState("");
   const [subjectName, setSubjectName] = useState("");
   const [assignClassId, setAssignClassId] = useState("");
@@ -53,7 +54,7 @@ export default function Home() {
   }, []);
 
   async function loadData() {
-    const [{ data: c }, { data: s }, { data: i }, { data: school }, { data: t }, { data: sub }, { data: a }, { data: p }] = await Promise.all([
+    const [{ data: c }, { data: s }, { data: i }, { data: school }, { data: t }, { data: sub }, { data: a }, { data: p }, { data: sm }] = await Promise.all([
       supabase.from("classes").select("id,name,grade_level,shift").order("name"),
       supabase.from("students").select("id,full_name,class_id").order("full_name"),
       supabase.from("grade_imports").select("id,file_name,import_status,imported_at").order("imported_at", { ascending: false }).limit(8),
@@ -61,10 +62,10 @@ export default function Home() {
       supabase.from("teachers").select("id,full_name").order("full_name"),
       supabase.from("subjects").select("id,name").order("name"),
       supabase.from("class_subjects").select("id,class_id,subject_id,teacher_id").order("school_year"),
-      supabase.from("assessment_periods").select("id,label,period_order").order("period_order")
+      supabase.from("assessment_periods").select("id,label,period_order").order("period_order"),\n      supabase.from("student_subject_summary").select("student_id,full_name,class_name,subject_name,teacher_name,periods_with_grades,average_grade,academic_status").order("full_name")
     ]);
     setClasses(c || []); setStudents(s || []); setImports(i || []);
-    setTeachers(t || []); setSubjects(sub || []); setAssignments(a || []); setPeriods(p || []);
+    setTeachers(t || []); setSubjects(sub || []); setAssignments(a || []); setPeriods(p || []); setSummaries(sm || []);
     if (school?.name) setSchoolName(school.name);
     if (school?.id) {
       setSchoolId(school.id);
@@ -224,6 +225,9 @@ export default function Home() {
       <section className="panel"><div className="panel-head"><div><h3>Configuração inicial</h3><p>Informe o nome da unidade escolar.</p></div><BookOpen/></div><form className="stack" onSubmit={createSchool}><label>Nome da escola<input value={schoolName} onChange={e=>setSchoolName(e.target.value)} placeholder="Ex.: Escola Municipal..." required/></label><button disabled={busy}>Salvar escola</button></form><p className="hint">Média para aprovação: <b>6,0</b>. A nota de recuperação substitui a nota original da avaliação.</p></section></div>
       <section className="panel list-panel"><div className="panel-head"><div><h3>Alunos</h3><p>Pesquisa rápida dos registros existentes.</p></div><div className="search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar aluno"/></div></div>
         {visibleStudents.length ? <div className="student-list">{visibleStudents.slice(0,30).map(s=><div key={s.id}><span>{s.full_name}</span><small>{classes.find(c=>c.id===s.class_id)?.name || "Turma"}</small></div>)}</div> : <p className="empty">Nenhum aluno cadastrado ainda.</p>}
+      </section>
+      <section className="panel list-panel"><div className="panel-head"><div><h3>Desempenho por disciplina</h3><p>Médias calculadas com as notas efetivas; recuperação substitui a nota original.</p></div><GraduationCap/></div>
+        {summaries.length ? <div className="student-list">{summaries.map((x,i)=><div key={x.student_id+"-"+x.subject_name+"-"+i}><span>{x.full_name} · {x.subject_name}</span><small>{x.class_name} · {x.periods_with_grades} período(s) com notas · Média: {x.average_grade == null ? "Em apuração" : Number(x.average_grade).toFixed(1)} · {x.academic_status}</small></div>)}</div> : <p className="empty">As médias aparecerão após o lançamento das notas.</p>}
       </section>
       <section className="panel list-panel"><div className="panel-head"><div><h3>Histórico de importações</h3><p>Os arquivos recebidos permanecem registrados.</p></div><FileText/></div>
         {imports.length ? imports.map(i=><div className="import-row" key={i.id}><span>{i.file_name}</span><small className={"status "+i.import_status}>{i.import_status}</small></div>) : <p className="empty">Nenhum boletim enviado.</p>}
