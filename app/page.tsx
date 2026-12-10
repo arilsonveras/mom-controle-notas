@@ -44,6 +44,8 @@ export default function Home() {
   const [recoveryGrade, setRecoveryGrade] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [extracted, setExtracted] = useState<any>(null);
+  const [workbookBase64, setWorkbookBase64] = useState<string | null>(null);
+  const [extractionInfo, setExtractionInfo] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [search, setSearch] = useState("");
@@ -100,7 +102,7 @@ export default function Home() {
     e.preventDefault();
     if (!file) return setMessage("Selecione um arquivo PDF.");
     if (file.type !== "application/pdf" || file.size > 20 * 1024 * 1024) return setMessage("Envie um PDF de até 20 MB.");
-    setBusy(true); setMessage(""); setExtracted(null);
+    setBusy(true); setMessage(""); setExtracted(null); setWorkbookBase64(null); setExtractionInfo(null);
     try {
       const { data: auth } = await supabase.auth.getSession();
       if (!auth.session?.access_token) throw new Error("Sua sessão expirou. Entre novamente.");
@@ -117,7 +119,9 @@ export default function Home() {
       }
       if (!response.ok) throw new Error(result?.error || `Falha na análise (HTTP ${response.status}).`);
       setExtracted(result.extracted);
-      setMessage("Análise concluída. Confira os dados abaixo antes de confirmar a importação.");
+      setWorkbookBase64(result.workbookBase64 || null);
+      setExtractionInfo(result.extraction || null);
+      setMessage("Conversão concluída. Confira a planilha e os dados abaixo antes de confirmar a importação.");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Falha na análise do PDF."); }
     setBusy(false);
   }
@@ -211,7 +215,7 @@ export default function Home() {
       const updated = await supabase.from("grade_imports").update({ import_status: "processed", rows_inserted: rowsInserted, rows_updated: 0 }).eq("id", importId);
       if (updated.error) throw updated.error;
       setMessage(`Importação concluída: ${extracted.students.length} alunos e ${rowsInserted} registros de notas processados.`);
-      setFile(null); setExtracted(null); await loadData();
+      setFile(null); setExtracted(null); setWorkbookBase64(null); setExtractionInfo(null); await loadData();
     } catch (error) {
       if (importId) await supabase.from("grade_imports").update({ import_status: "error", warnings: [...(extracted.warnings || []), error instanceof Error ? error.message : "Falha na gravação"] }).eq("id", importId);
       setMessage("A importação não foi concluída integralmente: " + (error instanceof Error ? error.message : "erro inesperado") + ". Consulte o histórico antes de tentar novamente.");
@@ -368,9 +372,9 @@ export default function Home() {
           <article><span><Users/></span><small>Alunos cadastrados</small><strong>{students.length}</strong></article>
           <article><span><FileText/></span><small>Boletins recebidos</small><strong>{imports.length}</strong></article>
         </div>
-        <section className="panel upload-panel"><div className="panel-head"><div><h3>Enviar boletim em PDF</h3><p>O sistema identifica automaticamente escola, turma, disciplinas, alunos e notas.</p></div><Upload/></div>
-          <form className="stack" onSubmit={uploadPdf}><label>Arquivo PDF<input type="file" accept="application/pdf,.pdf" onChange={e=>{setFile(e.target.files?.[0] || null);setExtracted(null);}} required/></label><button disabled={busy || !file}>{busy ? "Analisando PDF..." : "Analisar boletim com IA"}</button></form>
-          {extracted && <div className="student-list preview-list"><div><b>Escola:</b> {extracted.school_name || "Não identificada"}</div><div><b>Turma:</b> {extracted.class_name || "Não identificada"} · {extracted.school_year || "Ano não identificado"}</div><div><b>Disciplinas:</b> {(extracted.subjects || []).map((x:any)=>x.name).join(", ") || "Nenhuma"}</div><div><b>Alunos identificados:</b> {(extracted.students || []).length}</div><div><b>Notas detectadas:</b> {(extracted.students || []).reduce((n:number,x:any)=>n+(x.grades?.length || 0),0)}</div>{(extracted.warnings || []).map((w:string,i:number)=><small key={i}>Atenção: {w}</small>)}<button type="button" disabled={busy} onClick={confirmImport}>Confirmar e importar dados</button></div>}
+        <section className="panel upload-panel"><div className="panel-head"><div><h3>Enviar boletim em PDF</h3><p>O sistema converte o PDF digital em planilha Excel, identificando escola, turma, disciplinas, alunos e notas sem uso de IA.</p></div><Upload/></div>
+          <form className="stack" onSubmit={uploadPdf}><label>Arquivo PDF<input type="file" accept="application/pdf,.pdf" onChange={e=>{setFile(e.target.files?.[0] || null);setExtracted(null);setWorkbookBase64(null);setExtractionInfo(null);}} required/></label><button disabled={busy || !file}>{busy ? "Convertendo PDF..." : "Converter PDF em planilha"}</button></form>
+          {extracted && <div className="student-list preview-list"><div><b>Escola:</b> {extracted.school_name || "Não identificada"}</div><div><b>Turma:</b> {extracted.class_name || "Não identificada"} · {extracted.school_year || "Ano não identificado"}</div><div><b>Disciplinas:</b> {(extracted.subjects || []).map((x:any)=>x.name).join(", ") || "Nenhuma"}</div><div><b>Alunos identificados:</b> {(extracted.students || []).length}</div><div><b>Notas detectadas:</b> {(extracted.students || []).reduce((n:number,x:any)=>n+(x.grades?.length || 0),0)}</div><div><b>Páginas processadas:</b> {extractionInfo?.processedPages ?? "—"} · <b>Disciplinas:</b> {extractionInfo?.subjectsIdentified ?? extracted.subjects?.length ?? 0}</div>{(extracted.warnings || []).map((w:string,i:number)=><small key={i}>Atenção: {w}</small>)}{workbookBase64 && <a className="download-sheet" href={`data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${workbookBase64}`} download={(file?.name || "boletim").replace(/\.pdf$/i,"") + "-convertido.xlsx"}>Baixar planilha Excel para conferência</a>}<button type="button" disabled={busy} onClick={confirmImport}>Confirmar e importar dados</button></div>}
         </section>
         <section className="panel list-panel"><div className="panel-head"><div><h3>Turmas</h3><p>Clique em uma turma para abrir o relatório de desempenho dos alunos.</p></div><School/></div>
           {classes.length ? <div className="class-grid">{classes.map(cls=><button className="class-card" key={cls.id} onClick={()=>{setSelectedClassId(cls.id);setSearch("");}}><span className="class-card-icon"><Users/></span><b>{cls.name}</b><small>{students.filter(s=>s.class_id===cls.id).length} aluno(s) · {cls.grade_level || "Etapa não informada"}</small><span className="class-open">Abrir relatório →</span></button>)}</div> : <p className="empty">Nenhuma turma cadastrada. Envie um boletim em PDF para começar.</p>}
