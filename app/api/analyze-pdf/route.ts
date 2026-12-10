@@ -101,15 +101,40 @@ Regras:
         providerMessage: lastProviderError
       }, { status: 503 });
     }
-    const raw = (payload?.steps || [])
+    // A API pode devolver o texto em diferentes campos, dependendo da versão/modelo.
+    const outputParts = (payload?.steps || [])
       .filter((step: {type?: string}) => step.type === "model_output")
       .flatMap((step: {content?: Array<{type?: string;text?: string}>}) => step.content || [])
       .filter((part: {type?: string}) => part.type === "text")
-      .map((part: {text?: string}) => part.text || "")
-      .join("");
-    if (!raw) return NextResponse.json({ error: "A IA não retornou dados para análise." }, { status: 422 });
+      .map((part: {text?: string}) => part.text || "");
+    const raw = [
+      ...outputParts,
+      typeof payload?.output_text === "string" ? payload.output_text : "",
+      ...(Array.isArray(payload?.output) ? payload.output.filter((item: any) => item?.type === "text").map((item: any) => item.text || "") : [])
+    ].filter(Boolean).join("\\n").trim();
+    if (!raw) {
+      console.error("Gemini returned no text. Response keys:", Object.keys(payload || {}));
+      return NextResponse.json({ error: "A IA concluiu a solicitação, mas não retornou texto. Tente novamente." }, { status: 422 });
+    }
+
+    // Remove cercas Markdown e recupera o objeto JSON mesmo se houver texto introdutório.
+    const cleaned = raw.replace(/^\\uFEFF/, "").replace(/^\\s*```(?:json)?\\s*/i, "").replace(/\\s*```\\s*$/, "").trim();
+    const firstBrace = cleaned.indexOf("{");
+    const lastBrace = cleaned.lastIndexOf("}");
+    const jsonCandidate = firstBrace >= 0 && lastBrace > firstBrace
+      ? cleaned.slice(firstBrace, lastBrace + 1)
+      : cleaned;
     let extracted;
-    try { extracted = JSON.parse(raw); } catch { return NextResponse.json({ error: "A resposta da IA não veio em formato válido. Tente novamente com um PDF mais legível." }, { status: 422 }); }
+    try {
+      extracted = JSON.parse(jsonCandidate);
+    } catch (parseError) {
+      console.error("Gemini returned non-JSON text. Length:", raw.length, "Preview:", raw.slice(0, 1200), "Tail:", raw.slice(-500));
+      return NextResponse.json({
+        error: "A IA não conseguiu estruturar todos os dados deste PDF em uma única resposta. O documento é válido, mas contém muitas tabelas. Vamos ajustar a importação para processá-lo em partes.",
+        diagnostic: "INVALID_MODEL_JSON",
+        responseLength: raw.length
+      }, { status: 422 });
+    }
     if (!extracted || typeof extracted !== "object" || !Array.isArray(extracted.students) || !Array.isArray(extracted.subjects)) {
       return NextResponse.json({ error: "A estrutura extraída não passou na validação." }, { status: 422 });
     }
