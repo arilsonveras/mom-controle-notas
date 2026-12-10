@@ -106,8 +106,16 @@ export default function Home() {
       if (!auth.session?.access_token) throw new Error("Sua sessão expirou. Entre novamente.");
       const body = new FormData(); body.append("file", file);
       const response = await fetch("/api/analyze-pdf", { method: "POST", headers: { Authorization: `Bearer ${auth.session.access_token}` }, body });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Não foi possível analisar o PDF.");
+      const responseText = await response.text();
+      let result: any = null;
+      try { result = responseText ? JSON.parse(responseText) : null; } catch {
+        const detail = responseText.replace(/<[^>]*>/g, " ").replace(/\\s+/g, " ").trim().slice(0, 220);
+        if (response.status === 504 || response.status === 524 || /timeout|timed out/i.test(detail)) {
+          throw new Error("A análise do PDF excedeu o tempo limite do servidor. Tente novamente; se o arquivo tiver muitas páginas, divida-o em partes menores.");
+        }
+        throw new Error(detail || `O servidor retornou uma resposta inválida (HTTP ${response.status}).`);
+      }
+      if (!response.ok) throw new Error(result?.error || `Falha na análise (HTTP ${response.status}).`);
       setExtracted(result.extracted);
       setMessage("Análise concluída. Confira os dados abaixo antes de confirmar a importação.");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Falha na análise do PDF."); }
