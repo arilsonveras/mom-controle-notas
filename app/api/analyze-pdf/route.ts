@@ -50,24 +50,57 @@ Regras:
 - Inclua todas as disciplinas e estudantes identificáveis sem duplicar linhas.
 `;
 
-    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey
-      },
-      body: JSON.stringify({
-        model: "gemini-3.5-flash-lite",
-        input: [
-          { type: "text", text: prompt },
-          { type: "document", mime_type: "application/pdf", data: base64 }
-        ],
-        store: false,
-        generation_config: { temperature: 0.1, max_output_tokens: 12000 }
-      })
-    });
-    const payload = await response.json();
-    if (!response.ok) return NextResponse.json({ error: payload?.error?.message || payload?.message || "Falha na análise do PDF pelo Gemini." }, { status: 502 });
+    const models = ["gemini-3.8-flash", "gemini-3.5-flash"];
+    let payload: any = null;
+    let lastProviderError = "";
+    let succeeded = false;
+
+    // Tenta dois modelos estáveis. Erros temporários (sobrecarga/limite) recebem uma nova tentativa.
+    for (const model of models) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": apiKey
+            },
+            body: JSON.stringify({
+              model,
+              input: [
+                { type: "text", text: prompt },
+                { type: "document", mime_type: "application/pdf", data: base64 }
+              ],
+              store: false,
+              generation_config: { temperature: 0.1, max_output_tokens: 12000 }
+            })
+          });
+
+          const responseBody = await response.json().catch(() => ({}));
+          if (response.ok) {
+            payload = responseBody;
+            succeeded = true;
+            break;
+          }
+
+          lastProviderError = responseBody?.error?.message || responseBody?.message || `Gemini HTTP ${response.status}`;
+          const temporary = response.status === 429 || response.status === 500 || response.status === 502 || response.status === 503 || response.status === 504;
+          if (!temporary) break;
+        } catch (error) {
+          lastProviderError = error instanceof Error ? error.message : "Falha de comunicação com o Gemini.";
+        }
+
+        if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 900));
+      }
+      if (succeeded) break;
+    }
+
+    if (!succeeded) {
+      return NextResponse.json({
+        error: "O serviço de IA está temporariamente indisponível ou sobrecarregado. O sistema tentou novamente e acionou um modelo alternativo, mas não recebeu resposta. Aguarde alguns minutos e tente novamente.",
+        providerMessage: lastProviderError
+      }, { status: 503 });
+    }
     const raw = (payload?.steps || [])
       .filter((step: {type?: string}) => step.type === "model_output")
       .flatMap((step: {content?: Array<{type?: string;text?: string}>}) => step.content || [])
