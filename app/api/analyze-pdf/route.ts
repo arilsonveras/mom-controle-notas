@@ -116,7 +116,10 @@ Regras:
         const body = await response.json().catch(() => ({}));
         if (response.ok) return parseModelJson(body);
         lastError = body?.error?.message || `Gemini HTTP ${response.status}`;
-        if (![429, 500, 502, 503, 504].includes(response.status)) break;
+        if (response.status === 429) {
+          throw new Error("Limite gratuito do Gemini atingido. Aguarde cerca de 60 segundos antes de tentar novamente. Nenhum dado foi salvo.");
+        }
+        if (![500, 502, 503, 504].includes(response.status)) break;
       } catch (error) {
         lastError = error instanceof Error ? error.message : "Falha ao consultar a IA.";
       }
@@ -219,13 +222,13 @@ export async function POST(request: NextRequest) {
     if (totalPages === 0) return NextResponse.json({ error: "O PDF não contém páginas." }, { status: 422 });
 
     // Blocos curtos evitam que a IA pare no meio da lista de alunos ou das tabelas de notas.
-    const pagesPerChunk = 3;
+    const pagesPerChunk = 7;
     const ranges: Array<{ start: number; end: number }> = [];
     for (let start = 0; start < totalPages; start += pagesPerChunk) {
       ranges.push({ start, end: Math.min(start + pagesPerChunk - 1, totalPages - 1) });
     }
 
-    // Limita concorrência para reduzir risco de bloqueio por excesso de requisições.
+    // Processa sequencialmente: o plano gratuito do Gemini permite apenas 5 chamadas por minuto.
     const results: Extracted[] = new Array(ranges.length);
     let nextIndex = 0;
     const worker = async () => {
@@ -236,7 +239,7 @@ export async function POST(request: NextRequest) {
         results[index] = await analyzeChunk(apiKey, originalBytes, range.start, range.end);
       }
     };
-    await Promise.all(Array.from({ length: Math.min(10, ranges.length) }, () => worker()));
+    await worker();
 
     const extracted = mergeChunks(results);
     if (!extracted.students.length || !extracted.subjects.length) {
