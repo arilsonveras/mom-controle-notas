@@ -100,7 +100,7 @@ export default function Home() {
     if (!studentClassId) return setMessage("Selecione a turma do aluno.");
     if (!newStudentName.trim()) return;
     setBusy(true); setMessage("");
-    const normalized = newStudentName.trim().normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase().replace(/\\s+/g, " ");
+    const normalized = newStudentName.trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ");
     const { data: existing } = await supabase.from("students").select("id").eq("class_id", studentClassId).eq("normalized_name", normalized).maybeSingle();
     if (existing) { setMessage("Este aluno já está cadastrado nesta turma."); setBusy(false); return; }
     const { error } = await supabase.from("students").insert({
