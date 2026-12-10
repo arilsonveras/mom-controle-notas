@@ -29,7 +29,8 @@ export default function Home() {
   const [teachers, setTeachers] = useState<TeacherRow[]>([]);
   const [subjects, setSubjects] = useState<SubjectRow[]>([]);
   const [assignments, setAssignments] = useState<AssignmentRow[]>([]);
-  const [periods, setPeriods] = useState<PeriodRow[]>([]);\n  const [summaries, setSummaries] = useState<SummaryRow[]>([]);
+  const [periods, setPeriods] = useState<PeriodRow[]>([]);
+  const [summaries, setSummaries] = useState<SummaryRow[]>([]);
   const [teacherName, setTeacherName] = useState("");
   const [subjectName, setSubjectName] = useState("");
   const [assignClassId, setAssignClassId] = useState("");
@@ -170,6 +171,7 @@ export default function Home() {
     if (!gradeAssignmentId || !gradeStudentId || !gradePeriodId || !gradeLabel.trim()) return setMessage("Preencha todos os campos da avaliação.");
     const n = originalGrade === "" ? null : Number(originalGrade);
     const rec = recoveryGrade === "" ? null : Number(recoveryGrade);
+    if (n === null && rec === null) return setMessage("Informe a nota original ou a nota de recuperação.");
     if ((n !== null && (!Number.isFinite(n) || n < 0 || n > 10)) || (rec !== null && (!Number.isFinite(rec) || rec < 0 || rec > 10))) return setMessage("As notas devem estar entre 0 e 10.");
     setBusy(true);
     const { error } = await supabase.from("student_grades").upsert({
@@ -177,7 +179,7 @@ export default function Home() {
       assessment_label: gradeLabel.trim(), original_grade: n, recovery_grade: rec
     }, { onConflict: "student_id,class_subject_id,period_id,assessment_label" });
     setMessage(error ? error.message : "Nota salva. A recuperação substitui a nota original no resultado efetivo.");
-    if (!error) { setOriginalGrade(""); setRecoveryGrade(""); }
+    if (!error) { setOriginalGrade(""); setRecoveryGrade(""); await loadData(); }
     setBusy(false);
   }
   async function logout() { await supabase.auth.signOut(); setClasses([]); setStudents([]); setImports([]); }
