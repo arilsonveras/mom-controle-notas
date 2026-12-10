@@ -62,7 +62,8 @@ export default function Home() {
       supabase.from("teachers").select("id,full_name").order("full_name"),
       supabase.from("subjects").select("id,name").order("name"),
       supabase.from("class_subjects").select("id,class_id,subject_id,teacher_id").order("school_year"),
-      supabase.from("assessment_periods").select("id,label,period_order").order("period_order"),\n      supabase.from("student_subject_summary").select("student_id,full_name,class_name,subject_name,teacher_name,periods_with_grades,average_grade,academic_status").order("full_name")
+      supabase.from("assessment_periods").select("id,label,period_order").order("period_order"),
+      supabase.from("student_subject_summary").select("student_id,full_name,class_name,subject_name,teacher_name,periods_with_grades,average_grade,academic_status").order("full_name")
     ]);
     setClasses(c || []); setStudents(s || []); setImports(i || []);
     setTeachers(t || []); setSubjects(sub || []); setAssignments(a || []); setPeriods(p || []); setSummaries(sm || []);
