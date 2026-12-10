@@ -11,7 +11,7 @@ type TeacherRow = { id: string; full_name: string };
 type SubjectRow = { id: string; name: string };
 type AssignmentRow = { id: string; class_id: string; subject_id: string; teacher_id: string | null };
 type PeriodRow = { id: string; label: string; period_order: number };
-type SummaryRow = { student_id: string; full_name: string; class_name: string; subject_name: string; teacher_name: string | null; periods_with_grades: number; average_grade: number | null; academic_status: string };
+type SummaryRow = { student_id: string; full_name: string; class_id: string; class_name: string; subject_name: string; teacher_name: string | null; periods_with_grades: number; average_grade: number | null; academic_status: string };
 
 export default function Home() {
   const [session, setSession] = useState<any>(null);
@@ -67,7 +67,7 @@ export default function Home() {
       supabase.from("subjects").select("id,name").order("name"),
       supabase.from("class_subjects").select("id,class_id,subject_id,teacher_id").order("school_year"),
       supabase.from("assessment_periods").select("id,label,period_order").order("period_order"),
-      supabase.from("student_subject_summary").select("student_id,full_name,class_name,subject_name,teacher_name,periods_with_grades,average_grade,academic_status").order("full_name")
+      supabase.from("student_subject_summary").select("student_id,full_name,class_id,class_name,subject_name,teacher_name,periods_with_grades,average_grade,academic_status").order("full_name")
     ]);
     setClasses(c || []); setStudents(s || []); setImports(i || []);
     setTeachers(t || []); setSubjects(sub || []); setAssignments(a || []); setPeriods(p || []); setSummaries(sm || []);
