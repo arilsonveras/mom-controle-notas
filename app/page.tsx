@@ -66,7 +66,19 @@ export default function Home() {
     setClasses(c || []); setStudents(s || []); setImports(i || []);
     setTeachers(t || []); setSubjects(sub || []); setAssignments(a || []); setPeriods(p || []);
     if (school?.name) setSchoolName(school.name);
-    if (school?.id) setSchoolId(school.id);
+    if (school?.id) {
+      setSchoolId(school.id);
+      if (!p?.length) {
+        const defaults = ["1º Bimestre", "2º Bimestre", "3º Bimestre", "4º Bimestre"].map((label, index) => ({
+          school_id: school.id, label, period_order: index + 1, weight: 1
+        }));
+        const { error: periodError } = await supabase.from("assessment_periods").insert(defaults);
+        if (!periodError) {
+          const { data: createdPeriods } = await supabase.from("assessment_periods").select("id,label,period_order").eq("school_id", school.id).order("period_order");
+          setPeriods(createdPeriods || []);
+        }
+      }
+    }
   }
 
   useEffect(() => { if (session) loadData(); }, [session]);
