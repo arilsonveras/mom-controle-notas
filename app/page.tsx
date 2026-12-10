@@ -42,8 +42,8 @@ export default function Home() {
   const [gradeLabel, setGradeLabel] = useState("Avaliação 1");
   const [originalGrade, setOriginalGrade] = useState("");
   const [recoveryGrade, setRecoveryGrade] = useState("");
-  const [selectedClass, setSelectedClass] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [extracted, setExtracted] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [search, setSearch] = useState("");
@@ -96,19 +96,116 @@ export default function Home() {
   async function uploadPdf(e: React.FormEvent) {
     e.preventDefault();
     if (!file) return setMessage("Selecione um arquivo PDF.");
-    if (!selectedClass) return setMessage("Selecione a turma para vincular o boletim.");
     if (file.type !== "application/pdf" || file.size > 20 * 1024 * 1024) return setMessage("Envie um PDF de até 20 MB.");
+    setBusy(true); setMessage(""); setExtracted(null);
+    try {
+      const { data: auth } = await supabase.auth.getSession();
+      if (!auth.session?.access_token) throw new Error("Sua sessão expirou. Entre novamente.");
+      const body = new FormData(); body.append("file", file);
+      const response = await fetch("/api/analyze-pdf", { method: "POST", headers: { Authorization: `Bearer ${auth.session.access_token}` }, body });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Não foi possível analisar o PDF.");
+      setExtracted(result.extracted);
+      setMessage("Análise concluída. Confira os dados abaixo antes de confirmar a importação.");
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Falha na análise do PDF."); }
+    setBusy(false);
+  }
+
+  async function confirmImport() {
+    if (!extracted || !file) return;
+    if (!extracted.school_name || !extracted.class_name || !extracted.students?.length || !extracted.subjects?.length) {
+      return setMessage("A prévia não contém escola, turma, alunos e disciplinas suficientes. Revise o PDF ou envie outro arquivo.");
+    }
     setBusy(true); setMessage("");
-    const cls = classes.find(x => x.id === selectedClass);
-    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-    const path = `${selectedClass}/${Date.now()}-${safeName}`;
-    const { error: storageError } = await supabase.storage.from("boletins-pdf").upload(path, file, { contentType: "application/pdf", upsert: false });
-    if (storageError) { setMessage(storageError.message); setBusy(false); return; }
-    const { error } = await supabase.from("grade_imports").insert({
-      class_id: selectedClass, file_name: file.name, storage_path: path, import_status: "pending"
-    });
-    if (error) setMessage("PDF enviado, mas não foi possível registrar a importação: " + error.message);
-    else { setMessage("Boletim recebido e registrado. A extração automática ainda será ativada; nenhuma nota foi alterada."); setFile(null); await loadData(); }
+    const norm = (value: string) => value.trim().normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase().replace(/\\s+/g, " ");
+    let importId: string | null = null;
+    try {
+      const year = Number(extracted.school_year) || new Date().getFullYear();
+      let school = (await supabase.from("schools").select("id").eq("name", extracted.school_name).eq("school_year", year).maybeSingle()).data;
+      if (!school) {
+        const created = await supabase.from("schools").insert({ name: extracted.school_name, school_year: year }).select("id").single();
+        if (created.error) throw created.error; school = created.data;
+      }
+      const clsResult = await supabase.from("classes").select("id").eq("school_id", school.id).eq("name", extracted.class_name).eq("school_year", year).maybeSingle();
+      let cls = clsResult.data;
+      if (!cls) {
+        const created = await supabase.from("classes").insert({ school_id: school.id, name: extracted.class_name, grade_level: extracted.grade_level || null, shift: extracted.shift || null, school_year: year }).select("id").single();
+        if (created.error) throw created.error; cls = created.data;
+      }
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+      const storagePath = `${cls.id}/${Date.now()}-${safeName}`;
+      const stored = await supabase.storage.from("boletins-pdf").upload(storagePath, file, { contentType: "application/pdf", upsert: false });
+      if (stored.error) throw stored.error;
+      const imp = await supabase.from("grade_imports").insert({ school_id: school.id, class_id: cls.id, file_name: file.name, storage_path: storagePath, import_status: "processing", extracted_metadata: extracted, rows_detected: extracted.students.reduce((sum: number, st: any) => sum + (st.grades?.length || 0), 0), warnings: extracted.warnings || [] }).select("id").single();
+      if (imp.error) throw imp.error; importId = imp.data.id;
+      const periodIds = new Map<string, string>();
+      for (const [index, period] of (extracted.periods || []).entries()) {
+        const label = String(period.label || "").trim(); if (!label) continue;
+        const existing = await supabase.from("assessment_periods").select("id").eq("school_id", school.id).eq("label", label).maybeSingle();
+        let p = existing.data;
+        if (!p) { const made = await supabase.from("assessment_periods").insert({ school_id: school.id, label, period_order: Number(period.order) || index + 1, weight: 1 }).select("id").single(); if (made.error) throw made.error; p = made.data; }
+        periodIds.set(norm(label), p.id);
+      }
+      if (!periodIds.size) {
+        const defaults = ["1º Bimestre", "2º Bimestre", "3º Bimestre", "4º Bimestre"];
+        for (const [index, label] of defaults.entries()) {
+          const existing = await supabase.from("assessment_periods").select("id").eq("school_id", school.id).eq("label", label).maybeSingle();
+          let p = existing.data;
+          if (!p) { const made = await supabase.from("assessment_periods").insert({ school_id: school.id, label, period_order: index + 1, weight: 1 }).select("id").single(); if (made.error) throw made.error; p = made.data; }
+          periodIds.set(norm(label), p.id);
+        }
+      }
+      const subjectIds = new Map<string, string>();
+      for (const subject of extracted.subjects) {
+        const name = String(subject.name || "").trim(); if (!name) continue;
+        let record = (await supabase.from("subjects").select("id").eq("name", name).maybeSingle()).data;
+        if (!record) { const made = await supabase.from("subjects").insert({ name }).select("id").single(); if (made.error) throw made.error; record = made.data; }
+        subjectIds.set(norm(name), record.id);
+      }
+      const assignmentIds = new Map<string, string>();
+      for (const subject of extracted.subjects) {
+        const subjectName = String(subject.name || "").trim(); const subjectId = subjectIds.get(norm(subjectName)); if (!subjectId) continue;
+        let teacherId: string | null = null;
+        const teacherName = String(subject.teacher_name || "").trim();
+        if (teacherName) {
+          let teacher = (await supabase.from("teachers").select("id").eq("full_name", teacherName).maybeSingle()).data;
+          if (!teacher) { const made = await supabase.from("teachers").insert({ full_name: teacherName }).select("id").single(); if (made.error) throw made.error; teacher = made.data; }
+          teacherId = teacher.id;
+        }
+        let assignment = (await supabase.from("class_subjects").select("id").eq("class_id", cls.id).eq("subject_id", subjectId).eq("school_year", year).maybeSingle()).data;
+        if (!assignment) { const made = await supabase.from("class_subjects").insert({ class_id: cls.id, subject_id: subjectId, teacher_id: teacherId, school_year: year }).select("id").single(); if (made.error) throw made.error; assignment = made.data; }
+        else if (teacherId) await supabase.from("class_subjects").update({ teacher_id: teacherId }).eq("id", assignment.id);
+        assignmentIds.set(norm(subjectName), assignment.id);
+      }
+      let rowsInserted = 0;
+      for (const student of extracted.students) {
+        const fullName = String(student.full_name || "").trim(); if (!fullName) continue;
+        const normalized = norm(fullName);
+        let studentRow = (await supabase.from("students").select("id").eq("class_id", cls.id).eq("normalized_name", normalized).maybeSingle()).data;
+        if (!studentRow) {
+          const made = await supabase.from("students").insert({ class_id: cls.id, full_name: fullName, normalized_name: normalized, enrollment_code: student.enrollment_code || null }).select("id").single();
+          if (made.error) throw made.error; studentRow = made.data;
+        }
+        for (const grade of (student.grades || [])) {
+          const subjectId = assignmentIds.get(norm(String(grade.subject_name || "")));
+          const periodId = periodIds.get(norm(String(grade.period_label || "")));
+          if (!subjectId || !periodId) continue;
+          const original = grade.original_grade == null ? null : Number(grade.original_grade);
+          const recovery = grade.recovery_grade == null ? null : Number(grade.recovery_grade);
+          if ((original == null && recovery == null) || (original != null && (original < 0 || original > 10)) || (recovery != null && (recovery < 0 || recovery > 10))) continue;
+          const saved = await supabase.from("student_grades").upsert({ student_id: studentRow.id, class_subject_id: subjectId, period_id: periodId, assessment_label: String(grade.assessment_label || "Nota"), original_grade: original, recovery_grade: recovery, absences: grade.absences == null ? null : Number(grade.absences), source_import_id: importId }, { onConflict: "student_id,class_subject_id,period_id,assessment_label" });
+          if (saved.error) throw saved.error; rowsInserted++;
+        }
+      }
+      const updated = await supabase.from("grade_imports").update({ import_status: "processed", rows_inserted: rowsInserted, rows_updated: 0 }).eq("id", importId);
+      if (updated.error) throw updated.error;
+      setMessage(`Importação concluída: ${extracted.students.length} alunos e ${rowsInserted} registros de notas processados.`);
+      setFile(null); setExtracted(null); await loadData();
+    } catch (error) {
+      if (importId) await supabase.from("grade_imports").update({ import_status: "error", warnings: [...(extracted.warnings || []), error instanceof Error ? error.message : "Falha na gravação"] }).eq("id", importId);
+      setMessage("A importação não foi concluída integralmente: " + (error instanceof Error ? error.message : "erro inesperado") + ". Consulte o histórico antes de tentar novamente.");
+      await loadData();
+    }
     setBusy(false);
   }
 
@@ -223,7 +320,7 @@ export default function Home() {
         <button disabled={busy}>Salvar nota</button></form>}
       </section>
       <div className="columns"><section className="panel"><div className="panel-head"><div><h3>Enviar boletim</h3><p>PDF de até 20 MB. O arquivo fica em armazenamento privado.</p></div><Upload/></div>
-        {classes.length === 0 ? <p className="empty">Cadastre uma turma antes de enviar boletins.</p> : <form className="stack" onSubmit={uploadPdf}><label>Turma<select value={selectedClass} onChange={e=>setSelectedClass(e.target.value)} required><option value="">Selecione a turma</option>{classes.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label>Arquivo PDF<input type="file" accept="application/pdf,.pdf" onChange={e=>setFile(e.target.files?.[0] || null)} required/></label><button disabled={busy || !file}>{busy ? "Enviando..." : "Enviar boletim"}</button></form>}
+        <form className="stack" onSubmit={uploadPdf}><label>Arquivo PDF<input type="file" accept="application/pdf,.pdf" onChange={e=>{setFile(e.target.files?.[0] || null);setExtracted(null);}} required/></label><button disabled={busy || !file}>{busy ? "Analisando PDF..." : "Analisar boletim com IA"}</button></form>{extracted && <div className="student-list"><div><b>Escola:</b> {extracted.school_name || "Não identificada"}</div><div><b>Turma:</b> {extracted.class_name || "Não identificada"} · {extracted.school_year || "Ano não identificado"}</div><div><b>Disciplinas:</b> {(extracted.subjects || []).map((x:any)=>x.name).join(", ") || "Nenhuma"}</div><div><b>Alunos identificados:</b> {(extracted.students || []).length}</div><div><b>Notas detectadas:</b> {(extracted.students || []).reduce((n:number,x:any)=>n+(x.grades?.length || 0),0)}</div>{(extracted.warnings || []).map((w:string,i:number)=><small key={i}>Atenção: {w}</small>)}<button type="button" disabled={busy} onClick={confirmImport}>Confirmar e importar dados</button></div>}
       </section>
       <section className="panel"><div className="panel-head"><div><h3>Configuração inicial</h3><p>Informe o nome da unidade escolar.</p></div><BookOpen/></div><form className="stack" onSubmit={createSchool}><label>Nome da escola<input value={schoolName} onChange={e=>setSchoolName(e.target.value)} placeholder="Ex.: Escola Municipal..." required/></label><button disabled={busy}>Salvar escola</button></form><p className="hint">Média para aprovação: <b>6,0</b>. A nota de recuperação substitui a nota original da avaliação.</p></section></div>
       <section className="panel list-panel"><div className="panel-head"><div><h3>Alunos</h3><p>Pesquisa rápida dos registros existentes.</p></div><div className="search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar aluno"/></div></div>
