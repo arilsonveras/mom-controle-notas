@@ -82,11 +82,11 @@ function getColumnCenters(lines: ReturnType<typeof groupLines>) {
 function parsePage(items: PositionedText[], pageNumber: number) {
   const lines = groupLines(items);
   const metadataLine = lines
-    .filter(line => line.y >= 98 && line.y <= 111)
-    .sort((a, b) => Math.abs(a.y - 104.5) - Math.abs(b.y - 104.5))[0];
+    .filter(line => line.y >= 108 && line.y <= 116)
+    .sort((a, b) => Math.abs(a.y - 111.5) - Math.abs(b.y - 111.5))[0];
   const schoolLine = lines
-    .filter(line => line.y >= 63 && line.y <= 76)
-    .sort((a, b) => Math.abs(a.y - 69.3) - Math.abs(b.y - 69.3))[0];
+    .filter(line => line.y >= 72 && line.y <= 84)
+    .sort((a, b) => Math.abs(a.y - 77.6) - Math.abs(b.y - 77.6))[0];
 
   const classFull = lineText(metadataLine, 35, 330);
   const subjectName = lineText(metadataLine, 350, 535);
