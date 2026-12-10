@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../lib/supabase";
-import { BookOpen, GraduationCap, Upload, Users, LogOut, FileText, Search, Loader2, AlertCircle } from "lucide-react";
+import { GraduationCap, Upload, Users, LogOut, FileText, Search, AlertCircle, ArrowLeft, Trash2, School } from "lucide-react";
 
 type ClassRow = { id: string; name: string; grade_level: string | null; shift: string | null };
 type StudentRow = { id: string; full_name: string; class_id: string };
@@ -47,6 +47,9 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [search, setSearch] = useState("");
+  const [selectedClassId, setSelectedClassId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{type:"class"|"student";id:string;label:string}|null>(null);
+  const [deletePassword, setDeletePassword] = useState("");
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
@@ -281,6 +284,28 @@ export default function Home() {
   }
   async function logout() { await supabase.auth.signOut(); setClasses([]); setStudents([]); setImports([]); }
 
+  async function confirmDelete() {
+    if (!deleteTarget || !deletePassword) return setMessage("Digite sua senha para confirmar a exclusão.");
+    setBusy(true); setMessage("");
+    try {
+      const currentEmail = session?.user?.email;
+      if (!currentEmail) throw new Error("Não foi possível validar o usuário conectado.");
+      const { error: authError } = await supabase.auth.signInWithPassword({ email: currentEmail, password: deletePassword });
+      if (authError) throw new Error("Senha incorreta. A exclusão não foi realizada.");
+      const result = deleteTarget.type === "class"
+        ? await supabase.from("classes").delete().eq("id", deleteTarget.id)
+        : await supabase.from("students").delete().eq("id", deleteTarget.id);
+      if (result.error) throw result.error;
+      setMessage(deleteTarget.type === "class" ? "Turma e seus alunos excluídos." : "Aluno excluído.");
+      if (deleteTarget.type === "class") setSelectedClassId(null);
+      setDeleteTarget(null); setDeletePassword("");
+      await loadData();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Não foi possível excluir o registro.");
+    }
+    setBusy(false);
+  }
+
   const visibleStudents = useMemo(() => students.filter(s => s.full_name.toLowerCase().includes(search.toLowerCase())), [students, search]);
 
   if (!session) return <main className="login-shell"><section className="login-card">
@@ -290,33 +315,61 @@ export default function Home() {
     {message && <p className="notice">{message}</p>}<small>O acesso é restrito a usuários cadastrados no Supabase Auth.</small>
   </section></main>;
 
+  const selectedClass = classes.find(c => c.id === selectedClassId);
+  const classStudents = students.filter(s => s.class_id === selectedClassId).filter(s => s.full_name.toLowerCase().includes(search.toLowerCase()));
+  const classSummaries = summaries.filter(x => x.class_id === selectedClassId);
+  const averageFor = (studentId: string) => {
+    const rows = classSummaries.filter(x => x.student_id === studentId && x.average_grade != null);
+    if (!rows.length) return null;
+    return rows.reduce((sum, row) => sum + Number(row.average_grade), 0) / rows.length;
+  };
+
   return <main className="app-shell">
-    <aside className="sidebar"><div className="side-brand"><div className="brand-mark"><GraduationCap/></div><div><b>MOM</b><small>Controle de Notas</small></div></div><div className="nav-active"><BookOpen size={18}/> Visão geral</div><div className="side-foot"><span className="online-dot"/> Sistema conectado</div></aside>
-    <section className="main-area"><header className="topbar"><div><p className="eyebrow">PAINEL DE CONTROLE</p><h1>Visão geral</h1></div><button className="ghost" onClick={logout}><LogOut size={16}/> Sair</button></header>
-      <div className="welcome"><div><p className="eyebrow">BEM-VINDO AO MOM</p><h2>Gestão de notas com organização e histórico.</h2><p>Cadastre sua escola, acompanhe turmas e receba boletins em PDF.</p></div><div className="welcome-icon"><GraduationCap size={48}/></div></div>
-      <div className="stats"><article><span><Users/></span><small>Turmas cadastradas</small><strong>{classes.length}</strong></article><article><span><GraduationCap/></span><small>Alunos cadastrados</small><strong>{students.length}</strong></article><article><span><FileText/></span><small>Boletins recebidos</small><strong>{imports.length}</strong></article></div>
-      <section className="panel"><div className="panel-head"><div><h3>Lançar notas</h3><p>Notas de 0 a 10. A recuperação substitui a nota original da avaliação.</p></div><GraduationCap/></div>
-        {!periods.length ? <p className="hint">Os períodos letivos ainda não foram configurados. Eles serão criados na próxima configuração do ano letivo.</p> : <form className="stack" onSubmit={saveGrade}>
-        <label>Turma e disciplina<select value={gradeAssignmentId} onChange={e=>{setGradeAssignmentId(e.target.value);setGradeStudentId("");}} required><option value="">Selecione</option>{assignments.map(a=><option key={a.id} value={a.id}>{classes.find(x=>x.id===a.class_id)?.name} · {subjects.find(x=>x.id===a.subject_id)?.name}</option>)}</select></label>
-        <label>Aluno<select value={gradeStudentId} onChange={e=>setGradeStudentId(e.target.value)} required><option value="">Selecione</option>{students.filter(s=>s.class_id===assignments.find(a=>a.id===gradeAssignmentId)?.class_id).map(s=><option key={s.id} value={s.id}>{s.full_name}</option>)}</select></label>
-        <label>Período<select value={gradePeriodId} onChange={e=>setGradePeriodId(e.target.value)} required><option value="">Selecione</option>{periods.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</select></label>
-        <label>Identificação da avaliação<input value={gradeLabel} onChange={e=>setGradeLabel(e.target.value)} required placeholder="Ex.: Avaliação 1"/></label>
-        <div className="columns"><label>Nota original<input type="number" min="0" max="10" step="0.1" value={originalGrade} onChange={e=>setOriginalGrade(e.target.value)}/></label><label>Nota de recuperação<input type="number" min="0" max="10" step="0.1" value={recoveryGrade} onChange={e=>setRecoveryGrade(e.target.value)}/></label></div>
-        <button disabled={busy}>Salvar nota</button></form>}
-      </section>
-      <div className="columns"><section className="panel"><div className="panel-head"><div><h3>Enviar boletim</h3><p>PDF de até 20 MB. O arquivo fica em armazenamento privado.</p></div><Upload/></div>
-        <form className="stack" onSubmit={uploadPdf}><label>Arquivo PDF<input type="file" accept="application/pdf,.pdf" onChange={e=>{setFile(e.target.files?.[0] || null);setExtracted(null);}} required/></label><button disabled={busy || !file}>{busy ? "Analisando PDF..." : "Analisar boletim com IA"}</button></form>{extracted && <div className="student-list"><div><b>Escola:</b> {extracted.school_name || "Não identificada"}</div><div><b>Turma:</b> {extracted.class_name || "Não identificada"} · {extracted.school_year || "Ano não identificado"}</div><div><b>Disciplinas:</b> {(extracted.subjects || []).map((x:any)=>x.name).join(", ") || "Nenhuma"}</div><div><b>Alunos identificados:</b> {(extracted.students || []).length}</div><div><b>Notas detectadas:</b> {(extracted.students || []).reduce((n:number,x:any)=>n+(x.grades?.length || 0),0)}</div>{(extracted.warnings || []).map((w:string,i:number)=><small key={i}>Atenção: {w}</small>)}<button type="button" disabled={busy} onClick={confirmImport}>Confirmar e importar dados</button></div>}
-      </section>
-</div>
-      <section className="panel list-panel"><div className="panel-head"><div><h3>Alunos</h3><p>Pesquisa rápida dos registros existentes.</p></div><div className="search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar aluno"/></div></div>
-        {visibleStudents.length ? <div className="student-list">{visibleStudents.slice(0,30).map(s=><div key={s.id}><span>{s.full_name}</span><small>{classes.find(c=>c.id===s.class_id)?.name || "Turma"}</small></div>)}</div> : <p className="empty">Nenhum aluno cadastrado ainda.</p>}
-      </section>
-      <section className="panel list-panel"><div className="panel-head"><div><h3>Desempenho por disciplina</h3><p>Médias calculadas com as notas efetivas; recuperação substitui a nota original.</p></div><GraduationCap/></div>
-        {summaries.length ? <div className="student-list">{summaries.map((x,i)=><div key={x.student_id+"-"+x.subject_name+"-"+i}><span>{x.full_name} · {x.subject_name}</span><small>{x.class_name} · {x.periods_with_grades} período(s) com notas · Média: {x.average_grade == null ? "Em apuração" : Number(x.average_grade).toFixed(1)} · {x.academic_status}</small></div>)}</div> : <p className="empty">As médias aparecerão após o lançamento das notas.</p>}
-      </section>
-      <section className="panel list-panel"><div className="panel-head"><div><h3>Histórico de importações</h3><p>Os arquivos recebidos permanecem registrados.</p></div><FileText/></div>
-        {imports.length ? imports.map(i=><div className="import-row" key={i.id}><span>{i.file_name}</span><small className={"status "+i.import_status}>{i.import_status}</small></div>) : <p className="empty">Nenhum boletim enviado.</p>}
-      </section>
+    <aside className="sidebar">
+      <div className="side-brand"><div className="brand-mark"><GraduationCap/></div><div><b>MOM</b><small>Controle de Notas</small></div></div>
+      <div className="nav-active"><School size={18}/> Turmas</div>
+      <div className="side-foot"><span className="online-dot"/> Sistema conectado</div>
+    </aside>
+    <section className="main-area">
+      <header className="topbar"><div><p className="eyebrow">GESTÃO ESCOLAR</p><h1>{selectedClass ? selectedClass.name : "Painel de turmas"}</h1></div><button className="ghost" onClick={logout}><LogOut size={16}/> Sair</button></header>
+      {selectedClass ? <>
+        <button className="ghost back-button" onClick={()=>{setSelectedClassId(null);setSearch("");}}><ArrowLeft size={16}/> Voltar às turmas</button>
+        <section className="welcome"><div><p className="eyebrow">RELATÓRIO DA TURMA</p><h2>{selectedClass.name}</h2><p>{selectedClass.grade_level || "Etapa não informada"} · {selectedClass.shift || "Turno não informado"} · {selectedClass.grade_level ? "Acompanhamento de desempenho" : "Acompanhamento escolar"}</p></div><div className="welcome-icon"><Users size={44}/></div></section>
+        <div className="stats">
+          <article><span><Users/></span><small>Alunos na turma</small><strong>{students.filter(s=>s.class_id===selectedClass.id).length}</strong></article>
+          <article><span><GraduationCap/></span><small>Com média igual ou superior a 6</small><strong>{classStudents.filter(s=>(averageFor(s.id) ?? 0)>=6).length}</strong></article>
+          <article><span><AlertCircle/></span><small>Precisam melhorar / sem notas</small><strong>{classStudents.filter(s=>(averageFor(s.id) ?? 0)<6).length}</strong></article>
+        </div>
+        <section className="panel list-panel">
+          <div className="panel-head"><div><h3>Relatório individual</h3><p>Média atual por aluno e quanto falta para alcançar a média 6,0.</p></div><div className="search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar aluno"/></div></div>
+          {classStudents.length ? <div className="report-list">{classStudents.map(student=>{
+            const avg=averageFor(student.id);
+            const subjectsForStudent=classSummaries.filter(x=>x.student_id===student.id);
+            return <article className="report-student" key={student.id}>
+              <div className="report-student-head"><div><b>{student.full_name}</b><small>{subjectsForStudent.length} disciplina(s) no relatório</small></div><button className="danger small-button" onClick={()=>setDeleteTarget({type:"student",id:student.id,label:student.full_name})}><Trash2 size={14}/> Excluir aluno</button></div>
+              <div className="student-overview"><span>Média geral atual: <b>{avg==null?"Sem notas":avg.toFixed(2)}</b></span><span>{avg==null?"Aguardando lançamento/importação":avg>=6?"Atingiu a média 6,0":`Precisa de mais ${(6-avg).toFixed(2)} ponto(s) na média`}</span></div>
+              {subjectsForStudent.length ? <div className="subject-report">{subjectsForStudent.map((row,i)=><div key={row.class_subject_id+"-"+i}><span>{row.subject_name}</span><b>{row.average_grade==null?"Sem notas":Number(row.average_grade).toFixed(2)}</b><small>{row.average_grade==null?"Sem registros":Number(row.average_grade)>=6?"Atingiu 6,0":`Faltam ${(6-Number(row.average_grade)).toFixed(2)} para 6,0`}</small></div>)}</div>:<p className="empty">Ainda não há disciplinas ou notas importadas para este aluno.</p>}
+            </article>;
+          })}</div> : <p className="empty">Nenhum aluno encontrado nesta turma.</p>}
+        </section>
+        <section className="panel danger-zone"><div><h3>Excluir turma</h3><p>A exclusão da turma também remove seus alunos, notas e vínculos associados. O sistema solicitará sua senha.</p></div><button className="danger" onClick={()=>setDeleteTarget({type:"class",id:selectedClass.id,label:selectedClass.name})}><Trash2 size={16}/> Excluir turma</button></section>
+      </> : <>
+        <section className="welcome"><div><p className="eyebrow">BEM-VINDO AO MOM</p><h2>Boletins organizados. Resultados acompanhados.</h2><p>Envie o PDF para importar automaticamente os dados ou selecione uma turma para consultar o relatório.</p></div><div className="welcome-icon"><GraduationCap size={48}/></div></section>
+        <div className="stats">
+          <article><span><School/></span><small>Turmas cadastradas</small><strong>{classes.length}</strong></article>
+          <article><span><Users/></span><small>Alunos cadastrados</small><strong>{students.length}</strong></article>
+          <article><span><FileText/></span><small>Boletins recebidos</small><strong>{imports.length}</strong></article>
+        </div>
+        <section className="panel upload-panel"><div className="panel-head"><div><h3>Enviar boletim em PDF</h3><p>O sistema identifica automaticamente escola, turma, disciplinas, alunos e notas.</p></div><Upload/></div>
+          <form className="stack" onSubmit={uploadPdf}><label>Arquivo PDF<input type="file" accept="application/pdf,.pdf" onChange={e=>{setFile(e.target.files?.[0] || null);setExtracted(null);}} required/></label><button disabled={busy || !file}>{busy ? "Analisando PDF..." : "Analisar boletim com IA"}</button></form>
+          {extracted && <div className="student-list preview-list"><div><b>Escola:</b> {extracted.school_name || "Não identificada"}</div><div><b>Turma:</b> {extracted.class_name || "Não identificada"} · {extracted.school_year || "Ano não identificado"}</div><div><b>Disciplinas:</b> {(extracted.subjects || []).map((x:any)=>x.name).join(", ") || "Nenhuma"}</div><div><b>Alunos identificados:</b> {(extracted.students || []).length}</div><div><b>Notas detectadas:</b> {(extracted.students || []).reduce((n:number,x:any)=>n+(x.grades?.length || 0),0)}</div>{(extracted.warnings || []).map((w:string,i:number)=><small key={i}>Atenção: {w}</small>)}<button type="button" disabled={busy} onClick={confirmImport}>Confirmar e importar dados</button></div>}
+        </section>
+        <section className="panel list-panel"><div className="panel-head"><div><h3>Turmas</h3><p>Clique em uma turma para abrir o relatório de desempenho dos alunos.</p></div><School/></div>
+          {classes.length ? <div className="class-grid">{classes.map(cls=><button className="class-card" key={cls.id} onClick={()=>{setSelectedClassId(cls.id);setSearch("");}}><span className="class-card-icon"><Users/></span><b>{cls.name}</b><small>{students.filter(s=>s.class_id===cls.id).length} aluno(s) · {cls.grade_level || "Etapa não informada"}</small><span className="class-open">Abrir relatório →</span></button>)}</div> : <p className="empty">Nenhuma turma cadastrada. Envie um boletim em PDF para começar.</p>}
+        </section>
+        {imports.length>0 && <section className="panel list-panel"><div className="panel-head"><div><h3>Histórico de importações</h3><p>Arquivos recebidos e processados.</p></div><FileText/></div>{imports.map(item=><div className="import-row" key={item.id}><span>{item.file_name}</span><small className={"status "+item.import_status}>{item.import_status}</small></div>)}</section>}
+      </>}
+      {deleteTarget && <div className="modal-backdrop"><section className="confirm-modal"><div className="brand-mark"><AlertCircle/></div><h3>Confirmar exclusão</h3><p>Você está prestes a excluir <b>{deleteTarget.label}</b>{deleteTarget.type==="class"?" e todos os alunos e notas vinculados a esta turma":""}. Esta ação não poderá ser desfeita.</p><label>Digite sua senha de acesso<input type="password" value={deletePassword} onChange={e=>setDeletePassword(e.target.value)} autoComplete="current-password" placeholder="Senha da conta" /></label><div className="modal-actions"><button className="ghost" onClick={()=>{setDeleteTarget(null);setDeletePassword("");}}>Cancelar</button><button className="danger" disabled={busy || !deletePassword} onClick={confirmDelete}>{busy?"Validando...":"Confirmar exclusão"}</button></div></section></div>}
       {message && <p className="notice"><AlertCircle size={16}/>{message}</p>}
       <footer>MOM · Controle de Notas · 2026</footer>
     </section>
