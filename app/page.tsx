@@ -16,6 +16,11 @@ export default function Home() {
   const [students, setStudents] = useState<StudentRow[]>([]);
   const [imports, setImports] = useState<ImportRow[]>([]);
   const [schoolName, setSchoolName] = useState("");
+  const [schoolId, setSchoolId] = useState("");
+  const [newClassName, setNewClassName] = useState("");
+  const [newGradeLevel, setNewGradeLevel] = useState("");
+  const [newStudentName, setNewStudentName] = useState("");
+  const [studentClassId, setStudentClassId] = useState("");
   const [selectedClass, setSelectedClass] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -33,10 +38,11 @@ export default function Home() {
       supabase.from("classes").select("id,name,grade_level,shift").order("name"),
       supabase.from("students").select("id,full_name,class_id").order("full_name"),
       supabase.from("grade_imports").select("id,file_name,import_status,imported_at").order("imported_at", { ascending: false }).limit(8),
-      supabase.from("schools").select("name").limit(1).maybeSingle()
+      supabase.from("schools").select("id,name").limit(1).maybeSingle()
     ]);
     setClasses(c || []); setStudents(s || []); setImports(i || []);
     if (school?.name) setSchoolName(school.name);
+    if (school?.id) setSchoolId(school.id);
   }
 
   useEffect(() => { if (session) loadData(); }, [session]);
@@ -75,6 +81,36 @@ export default function Home() {
     setBusy(false);
   }
 
+  async function createClass(e: React.FormEvent) {
+    e.preventDefault();
+    if (!schoolId) return setMessage("Cadastre primeiro a escola.");
+    if (!newClassName.trim()) return;
+    setBusy(true); setMessage("");
+    const { error } = await supabase.from("classes").insert({
+      school_id: schoolId, name: newClassName.trim(),
+      grade_level: newGradeLevel.trim() || null, school_year: 2026
+    });
+    setMessage(error ? error.message : "Turma cadastrada com sucesso.");
+    if (!error) { setNewClassName(""); setNewGradeLevel(""); await loadData(); }
+    setBusy(false);
+  }
+
+  async function createStudent(e: React.FormEvent) {
+    e.preventDefault();
+    if (!studentClassId) return setMessage("Selecione a turma do aluno.");
+    if (!newStudentName.trim()) return;
+    setBusy(true); setMessage("");
+    const normalized = newStudentName.trim().normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase().replace(/\\s+/g, " ");
+    const { data: existing } = await supabase.from("students").select("id").eq("class_id", studentClassId).eq("normalized_name", normalized).maybeSingle();
+    if (existing) { setMessage("Este aluno já está cadastrado nesta turma."); setBusy(false); return; }
+    const { error } = await supabase.from("students").insert({
+      class_id: studentClassId, full_name: newStudentName.trim(), normalized_name: normalized
+    });
+    setMessage(error ? error.message : "Aluno cadastrado com sucesso.");
+    if (!error) { setNewStudentName(""); await loadData(); }
+    setBusy(false);
+  }
+
   async function logout() { await supabase.auth.signOut(); setClasses([]); setStudents([]); setImports([]); }
 
   const visibleStudents = useMemo(() => students.filter(s => s.full_name.toLowerCase().includes(search.toLowerCase())), [students, search]);
@@ -91,6 +127,14 @@ export default function Home() {
     <section className="main-area"><header className="topbar"><div><p className="eyebrow">PAINEL DE CONTROLE</p><h1>Visão geral</h1></div><button className="ghost" onClick={logout}><LogOut size={16}/> Sair</button></header>
       <div className="welcome"><div><p className="eyebrow">BEM-VINDO AO MOM</p><h2>Gestão de notas com organização e histórico.</h2><p>Cadastre sua escola, acompanhe turmas e receba boletins em PDF.</p></div><div className="welcome-icon"><GraduationCap size={48}/></div></div>
       <div className="stats"><article><span><Users/></span><small>Turmas cadastradas</small><strong>{classes.length}</strong></article><article><span><GraduationCap/></span><small>Alunos cadastrados</small><strong>{students.length}</strong></article><article><span><FileText/></span><small>Boletins recebidos</small><strong>{imports.length}</strong></article></div>
+      <div className="columns">
+      <section className="panel"><div className="panel-head"><div><h3>Cadastrar turma</h3><p>Organize as turmas do ano letivo de 2026.</p></div><BookOpen/></div>
+        <form className="stack" onSubmit={createClass}><label>Nome da turma<input value={newClassName} onChange={e=>setNewClassName(e.target.value)} placeholder="Ex.: 6º Ano A" required/></label><label>Série / etapa<input value={newGradeLevel} onChange={e=>setNewGradeLevel(e.target.value)} placeholder="Ex.: 6º Ano"/></label><button disabled={busy || !schoolId}>Cadastrar turma</button></form>
+        {!schoolId && <p className="hint">Cadastre primeiro a escola para liberar as turmas.</p>}
+      </section>
+      <section className="panel"><div className="panel-head"><div><h3>Cadastrar aluno</h3><p>O sistema verifica duplicidade dentro da turma.</p></div><Users/></div>
+        {classes.length === 0 ? <p className="empty">Cadastre uma turma primeiro.</p> : <form className="stack" onSubmit={createStudent}><label>Turma<select value={studentClassId} onChange={e=>setStudentClassId(e.target.value)} required><option value="">Selecione a turma</option>{classes.map(cl=><option key={cl.id} value={cl.id}>{cl.name}</option>)}</select></label><label>Nome completo<input value={newStudentName} onChange={e=>setNewStudentName(e.target.value)} placeholder="Nome do aluno" required/></label><button disabled={busy}>Cadastrar aluno</button></form>}
+      </section></div>
       <div className="columns"><section className="panel"><div className="panel-head"><div><h3>Enviar boletim</h3><p>PDF de até 20 MB. O arquivo fica em armazenamento privado.</p></div><Upload/></div>
         {classes.length === 0 ? <p className="empty">Cadastre uma turma antes de enviar boletins.</p> : <form className="stack" onSubmit={uploadPdf}><label>Turma<select value={selectedClass} onChange={e=>setSelectedClass(e.target.value)} required><option value="">Selecione a turma</option>{classes.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label>Arquivo PDF<input type="file" accept="application/pdf,.pdf" onChange={e=>setFile(e.target.files?.[0] || null)} required/></label><button disabled={busy || !file}>{busy ? "Enviando..." : "Enviar boletim"}</button></form>}
       </section>
