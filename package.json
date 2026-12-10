@@ -16,7 +16,8 @@
     "react-dom": "19.1.1",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "5.4.296",
-    "xlsx": "0.18.5"
+    "xlsx": "0.18.5",
+    "@thednp/dommatrix": "^2.0.12"
   },
   "devDependencies": {
     "@types/node": "22.15.30",
