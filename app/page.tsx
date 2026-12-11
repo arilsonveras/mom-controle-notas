@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../lib/supabase";
-import { GraduationCap, Upload, Users, LogOut, FileText, Search, AlertCircle, ArrowLeft, Trash2, School } from "lucide-react";
+import { GraduationCap, Upload, Users, LogOut, FileText, Search, AlertCircle, ArrowLeft, Trash2, School, ExternalLink } from "lucide-react";
 
 type ClassRow = { id: string; name: string; grade_level: string | null; shift: string | null };
 type StudentRow = { id: string; full_name: string; class_id: string };
@@ -11,6 +11,7 @@ type TeacherRow = { id: string; full_name: string };
 type SubjectRow = { id: string; name: string };
 type AssignmentRow = { id: string; class_id: string; subject_id: string; teacher_id: string | null };
 type PeriodRow = { id: string; label: string; period_order: number };
+type SyncConnectionRow = { id: string; status: string; last_sync_at: string | null };
 type SummaryRow = { student_id: string; full_name: string; class_id: string; class_subject_id: string; class_name: string; subject_name: string; teacher_name: string | null; periods_with_grades: number; average_grade: number | null; academic_status: string };
 
 export default function Home() {
@@ -30,6 +31,7 @@ export default function Home() {
   const [subjects, setSubjects] = useState<SubjectRow[]>([]);
   const [assignments, setAssignments] = useState<AssignmentRow[]>([]);
   const [periods, setPeriods] = useState<PeriodRow[]>([]);
+  const [syncConnection, setSyncConnection] = useState<SyncConnectionRow | null>(null);
   const [summaries, setSummaries] = useState<SummaryRow[]>([]);
   const [teacherName, setTeacherName] = useState("");
   const [subjectName, setSubjectName] = useState("");
@@ -60,7 +62,7 @@ export default function Home() {
   }, []);
 
   async function loadData() {
-    const [{ data: c }, { data: s }, { data: i }, { data: school }, { data: t }, { data: sub }, { data: a }, { data: p }, { data: sm }] = await Promise.all([
+    const [{ data: c }, { data: s }, { data: i }, { data: school }, { data: t }, { data: sub }, { data: a }, { data: p }, { data: sm }, { data: sync }] = await Promise.all([
       supabase.from("classes").select("id,name,grade_level,shift").order("name"),
       supabase.from("students").select("id,full_name,class_id").order("full_name"),
       supabase.from("grade_imports").select("id,file_name,import_status,imported_at").order("imported_at", { ascending: false }).limit(8),
@@ -69,10 +71,11 @@ export default function Home() {
       supabase.from("subjects").select("id,name").order("name"),
       supabase.from("class_subjects").select("id,class_id,subject_id,teacher_id").order("school_year"),
       supabase.from("assessment_periods").select("id,label,period_order").order("period_order"),
-      supabase.from("student_subject_summary").select("student_id,full_name,class_id,class_subject_id,class_name,subject_name,teacher_name,periods_with_grades,average_grade,academic_status").order("full_name")
+      supabase.from("student_subject_summary").select("student_id,full_name,class_id,class_subject_id,class_name,subject_name,teacher_name,periods_with_grades,average_grade,academic_status").order("full_name"),
+      supabase.from("external_sync_connections").select("id,status,last_sync_at").eq("provider","gestor_escolar_web").maybeSingle()
     ]);
     setClasses(c || []); setStudents(s || []); setImports(i || []);
-    setTeachers(t || []); setSubjects(sub || []); setAssignments(a || []); setPeriods(p || []); setSummaries(sm || []);
+    setTeachers(t || []); setSubjects(sub || []); setAssignments(a || []); setPeriods(p || []); setSummaries(sm || []); setSyncConnection(sync || null);
     if (school?.name) setSchoolName(school.name);
     if (school?.id) {
       setSchoolId(school.id);
@@ -372,6 +375,7 @@ export default function Home() {
           <article><span><Users/></span><small>Alunos cadastrados</small><strong>{students.length}</strong></article>
           <article><span><FileText/></span><small>Boletins recebidos</small><strong>{imports.length}</strong></article>
         </div>
+        <section className="panel list-panel"><div className="panel-head"><div><h3>Gestor Escolar Web</h3><p>Conector preparado para sincronização de notas em modo de leitura.</p></div><ExternalLink/></div><p className="empty">{syncConnection?.status === "connected" ? "Conta vinculada. A leitura automática ainda depende da validação técnica do acesso ao portal." : "Aguardando validação do método autorizado de acesso (API ou exportação). Nenhuma senha do portal é armazenada pelo MOM."}</p>{syncConnection?.last_sync_at && <small>Última sincronização: {new Date(syncConnection.last_sync_at).toLocaleString("pt-BR")}</small>}<a className="download-sheet" href="https://gestorescolarweb.com.br/" target="_blank" rel="noreferrer">Abrir Gestor Escolar Web <ExternalLink size={14}/></a></section>
         <section className="panel upload-panel"><div className="panel-head"><div><h3>Enviar boletim em PDF</h3><p>O sistema converte o PDF digital em planilha Excel, identificando escola, turma, disciplinas, alunos e notas sem uso de IA.</p></div><Upload/></div>
           <form className="stack" onSubmit={uploadPdf}><label>Arquivo PDF<input type="file" accept="application/pdf,.pdf" onChange={e=>{setFile(e.target.files?.[0] || null);setExtracted(null);setWorkbookBase64(null);setExtractionInfo(null);}} required/></label><button disabled={busy || !file}>{busy ? "Convertendo PDF..." : "Converter PDF em planilha"}</button></form>
           {extracted && <div className="student-list preview-list"><div><b>Escola:</b> {extracted.school_name || "Não identificada"}</div><div><b>Turma:</b> {extracted.class_name || "Não identificada"} · {extracted.school_year || "Ano não identificado"}</div><div><b>Disciplinas:</b> {(extracted.subjects || []).map((x:any)=>x.name).join(", ") || "Nenhuma"}</div><div><b>Alunos identificados:</b> {(extracted.students || []).length}</div><div><b>Notas detectadas:</b> {(extracted.students || []).reduce((n:number,x:any)=>n+(x.grades?.length || 0),0)}</div><div><b>Páginas processadas:</b> {extractionInfo?.processedPages ?? "—"} · <b>Disciplinas:</b> {extractionInfo?.subjectsIdentified ?? extracted.subjects?.length ?? 0}</div>{(extracted.warnings || []).map((w:string,i:number)=><small key={i}>Atenção: {w}</small>)}{workbookBase64 && <a className="download-sheet" href={`data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${workbookBase64}`} download={(file?.name || "boletim").replace(/\.pdf$/i,"") + "-convertido.xlsx"}>Baixar planilha Excel para conferência</a>}<button type="button" disabled={busy} onClick={confirmImport}>Confirmar e importar dados</button></div>}
